@@ -17,11 +17,26 @@ class Acceptor:
         self.name = name
         self.promised_id: Optional[int] = None  # Maior ID prometido
         self.accepted_proposal: Optional[Proposal] = None  # Proposta aceita
+        self.is_failed = False  # Novo: simula falha do acceptor
+
+    def fail(self):
+        """Simula falha do acceptor"""
+        self.is_failed = True
+        print(f"  {self.name}: FALHOU - não responde mais")
+
+    def recover(self):
+        """Recupera o acceptor da falha"""
+        self.is_failed = False
+        print(f"  {self.name}: RECUPEROU - volta a responder")
 
     def prepare(self, proposal_id: int) -> dict:
         """
         Fase 1: Prepare - Responde a uma solicitação de preparação
         """
+        if self.is_failed:
+            print(f"  {self.name}: SEM RESPOSTA (falhou)")
+            return {"status": "no_response"}
+
         print(f"  {self.name}: Recebeu PREPARE com ID {proposal_id}")
 
         # Se já prometeu um ID maior, rejeita
@@ -58,6 +73,10 @@ class Acceptor:
         """
         Fase 2: Accept - Aceita ou rejeita uma proposta
         """
+        if self.is_failed:
+            print(f"  {self.name}: SEM RESPOSTA (falhou)")
+            return {"status": "no_response"}
+
         print(
             f"  {self.name}: Recebeu ACCEPT-REQUEST para ID {proposal.id}, valor '{proposal.value}'"
         )
@@ -89,6 +108,7 @@ class Acceptor:
         """Reseta o estado do acceptor"""
         self.promised_id = None
         self.accepted_proposal = None
+        self.is_failed = False
 
 
 class Proposer:
@@ -97,12 +117,28 @@ class Proposer:
     def __init__(self, name: str):
         self.name = name
         self.proposal_counter = 0
+        self.is_failed = False  # Novo: simula falha do proposer
+
+    def fail(self):
+        """Simula falha do proposer"""
+        self.is_failed = True
+        print(f"\n{self.name}: FALHOU durante a execução!")
+
+    def recover(self):
+        """Recupera o proposer da falha"""
+        self.is_failed = False
+        print(f"{self.name}: RECUPEROU da falha")
 
     def propose(
-        self, acceptors: list[Acceptor], value: str, custom_id: Optional[int] = None
+        self,
+        acceptors: list[Acceptor],
+        value: str,
+        custom_id: Optional[int] = None,
+        fail_after_prepare: bool = False,
     ) -> bool:
         """
         Executa o algoritmo Paxos completo para propor um valor
+        fail_after_prepare: simula falha do proposer após a fase prepare
         """
         # Gera ID da proposta
         if custom_id is not None:
@@ -132,6 +168,12 @@ class Proposer:
 
         if promised_count < majority:
             print(f"{self.name}: FALHOU - Não obteve maioria na fase PREPARE")
+            return False
+
+        # Simula falha do proposer após fase PREPARE
+        if fail_after_prepare:
+            self.fail()
+            print(f"{self.name}: Não pode continuar para fase ACCEPT")
             return False
 
         # Verifica se algum acceptor já aceitou uma proposta
@@ -187,13 +229,16 @@ def print_acceptor_states(acceptors: list[Acceptor]):
     """Mostra o estado atual de todos os acceptors"""
     print("\n=== Estado dos Acceptors ===")
     for acceptor in acceptors:
+        status = "(FALHOU)" if acceptor.is_failed else ""
         if acceptor.accepted_proposal:
             print(
                 f"{acceptor.name}: promised_id={acceptor.promised_id}, "
-                f"accepted=(ID:{acceptor.accepted_proposal.id}, valor:'{acceptor.accepted_proposal.value}')"
+                f"accepted=(ID:{acceptor.accepted_proposal.id}, valor:'{acceptor.accepted_proposal.value}') {status}"
             )
         else:
-            print(f"{acceptor.name}: promised_id={acceptor.promised_id}, accepted=None")
+            print(
+                f"{acceptor.name}: promised_id={acceptor.promised_id}, accepted=None {status}"
+            )
 
 
 def reset_all_acceptors(acceptors: list[Acceptor]):
@@ -203,7 +248,7 @@ def reset_all_acceptors(acceptors: list[Acceptor]):
 
 
 def main():
-    """Executa os três cenários de teste"""
+    """Executa os cinco cenários de teste"""
     proposer = Proposer("Proposer 1")
     acceptors = [Acceptor("Acceptor 1"), Acceptor("Acceptor 2"), Acceptor("Acceptor 3")]
 
@@ -223,6 +268,36 @@ def main():
     print("Proposer com ID maior deve usar o valor já aceito")
     # Não reseta para manter o estado com valor aceito
     proposer.propose(acceptors, "cachorro", custom_id=6)  # ID maior
+    print_acceptor_states(acceptors)
+
+    # cenarios com falha
+    print("\n\nCENÁRIO 4: Falha de um Acceptor")
+    print("Um acceptor falha, mas ainda há maioria (2/3)")
+    reset_all_acceptors(acceptors)
+    # Simula falha do Acceptor 3
+    acceptors[2].fail()
+
+    proposer_2 = Proposer("Proposer 2")
+    result = proposer_2.propose(acceptors, "pássaro", custom_id=7)
+    print(f"\nResultado com 1 acceptor falhado: {'SUCESSO' if result else 'FALHA'}")
+    print_acceptor_states(acceptors)
+
+    print("\n\nCENÁRIO 5: Proposer falha após fase PREPARE")
+    print("Proposer obtém maioria no PREPARE mas falha antes do ACCEPT")
+    reset_all_acceptors(acceptors)
+
+    proposer_3 = Proposer("Proposer 3")
+    result = proposer_3.propose(
+        acceptors, "peixe", custom_id=8, fail_after_prepare=True
+    )
+    print(f"\nResultado com proposer falhando: {'SUCESSO' if result else 'FALHA'}")
+    print_acceptor_states(acceptors)
+
+    # Demonstra que outro proposer pode completar o consenso
+    print("\n--- Novo proposer tenta completar o consenso ---")
+    proposer_4 = Proposer("Proposer 4")
+    result = proposer_4.propose(acceptors, "peixe", custom_id=9)
+    print(f"\nResultado com novo proposer: {'SUCESSO' if result else 'FALHA'}")
     print_acceptor_states(acceptors)
 
 
